@@ -1,0 +1,8 @@
+# Ce dossier contient les certificats SSL pour la production
+# Générez vos certificats avec Let's Encrypt ou une autorité de certification
+
+# Pour le développement, vous pouvez générer un certificat auto-signé :
+# openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+#   -keyout key.pem \
+#   -out cert.pem \
+#   -subj "/C=SN/ST=Dakar/L=Dakar/O=Marquis/CN=localhost"

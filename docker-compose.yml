@@ -1,0 +1,152 @@
+version: '3.8'
+
+services:
+  # ============================================
+  # BASE DE DONNÉES POSTGRESQL
+  # ============================================
+  postgres:
+    image: postgres:15-alpine
+    container_name: marquis-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: marquis_db
+      POSTGRES_USER: marquis_admin
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-Marquis2024!Secure}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+    networks:
+      - marquis-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U marquis_admin -d marquis_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================
+  # CACHE REDIS (optionnel mais recommandé)
+  # ============================================
+  redis:
+    image: redis:7-alpine
+    container_name: marquis-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - marquis-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================
+  # BACKEND NESTJS API
+  # ============================================
+  backend:
+    build:
+      context: ./marquis-backend
+      dockerfile: Dockerfile
+    container_name: marquis-backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: marquis_db
+      DB_USER: marquis_admin
+      DB_PASSWORD: ${DB_PASSWORD:-Marquis2024!Secure}
+      JWT_SECRET: ${JWT_SECRET:-votre-secret-jwt-tres-long-et-securise-2024}
+      JWT_EXPIRES_IN: 24h
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      FRONTEND_URL: http://localhost:5173
+      CORS_ORIGIN: http://localhost:5173
+    volumes:
+      - ./marquis-backend:/app
+      - /app/node_modules
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - marquis-network
+    command: >
+      sh -c "npm install && npm run typeorm:migration:run || true && npm run start:prod"
+
+  # ============================================
+  # FRONTEND REACT + VITE
+  # ============================================
+  frontend:
+    build:
+      context: ./marquis-frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: http://localhost:3001/api
+    container_name: marquis-frontend
+    restart: unless-stopped
+    environment:
+      VITE_API_URL: http://localhost:3001/api
+      NODE_ENV: development
+    volumes:
+      - ./marquis-frontend:/app
+      - /app/node_modules
+      - /app/dist
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+    networks:
+      - marquis-network
+    command: >
+      sh -c "npm install && npm run dev -- --host 0.0.0.0"
+
+  # ============================================
+  # NGINX (reverse proxy pour production)
+  # ============================================
+  nginx:
+    image: nginx:alpine
+    container_name: marquis-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/ssl:/etc/nginx/ssl:ro
+      - frontend_dist:/usr/share/nginx/html:ro
+    depends_on:
+      - backend
+      - frontend
+    networks:
+      - marquis-network
+    profiles:
+      - production
+
+# ============================================
+# VOLUMES PERSISTANTS
+# ============================================
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  frontend_dist:
+    driver: local
+
+# ============================================
+# RÉSEAU ISOLÉ
+# ============================================
+networks:
+  marquis-network:
+    driver: bridge
